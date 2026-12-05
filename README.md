@@ -1,8 +1,8 @@
 # StreamForge
 
-Upload an MP4, transcode it to multiple qualities with FFmpeg workers, and play it back with adaptive HLS.
+A video transcoding pipeline. Upload an MP4, and background workers convert it into several qualities (240p to 1080p) and stream it back with adaptive playback, like a small YouTube.
 
-FastAPI, Celery, Redis, PostgreSQL, S3-compatible storage (SeaweedFS), FFmpeg, Docker Compose, hls.js.
+**Stack:** FastAPI, Celery, Redis, PostgreSQL, S3-compatible storage (SeaweedFS), FFmpeg, Docker Compose, hls.js.
 
 ```mermaid
 flowchart LR
@@ -17,57 +17,43 @@ flowchart LR
     B -- "5. play master.m3u8" --> S3
 ```
 
-## Quick start
+## How it works
 
-Requires Docker Desktop. Commands are for PowerShell.
+1. **Upload:** the API creates a video record and returns a presigned URL. The browser uploads the file straight to S3 storage, so the API never handles the video bytes.
+2. **Queue:** the browser confirms the upload. The API checks the file exists and flips the status with one atomic database update, so exactly one job is queued even if the request is sent twice.
+3. **Transcode:** a worker validates the file with ffprobe and picks the qualities (never upscaling). Each quality becomes its own task, so several workers can encode in parallel.
+4. **Package:** FFmpeg splits each quality into 5-second HLS segments, aligned across qualities so the player can switch cleanly. The master playlist is written last.
+5. **Play:** hls.js loads the master playlist and switches quality automatically based on bandwidth, or you can pick a quality by hand.
 
-1. Clone:
-   ```powershell
-   git clone https://github.com/an0ushkaaa/video-processing-pipeline.git
-   cd video-processing-pipeline
-   ```
+## Reliability
 
-2. Create a file named `.env` in the project root:
-   ```
-   POSTGRES_USER=streamforge
-   POSTGRES_PASSWORD=devpassword123
-   POSTGRES_DB=streamforge
-   REDIS_URL=redis://redis:6379/0
-   S3_ENDPOINT_URL=http://seaweedfs:8333
-   S3_PUBLIC_ENDPOINT_URL=http://localhost:8333
-   S3_ACCESS_KEY=devaccesskey123
-   S3_SECRET_KEY=devsecretkey123456
-   S3_BUCKET=streamforge
-   S3_REGION=us-east-1
-   WORKER_CONCURRENCY=1
-   FFMPEG_THREADS=1
-   ```
+- Jobs are acknowledged only after they finish, so a job from a crashed worker is redelivered and retried. I tested this by killing a worker mid-encode: the video still finished once.
+- Temporary errors are retried with exponential backoff. Corrupt files fail straight away with a readable error.
+- Tasks are idempotent: deterministic storage keys and a skip check make re-runs safe.
+- A guard marks videos stuck in processing as failed.
+- FFmpeg runs without a shell, with timeouts, and temp files are always cleaned up.
 
-3. Start (first build is slow):
-   ```powershell
-   docker compose up -d --build
-   docker compose ps
-   ```
-   Wait until the services show `healthy`.
+## Video status
 
-4. Open:
-   - http://localhost:8080 : upload and play a video
-   - http://localhost:8080/videos.html : all videos with live status
-   - http://localhost:8000/docs : API docs
+`CREATED` -> `UPLOADED` -> `PROCESSING` -> `READY` (or `FAILED`)
 
-5. Stop: `docker compose down` (add `-v` to delete data).
+## Project layout
 
-## More workers
-
-`docker compose up -d --scale worker=3` runs three workers so several qualities encode at once. With `FFMPEG_THREADS=1`, this was about 1.4x faster than one worker on a 4-core laptop.
-
-## Tests and benchmark
-
-```powershell
-docker compose run --rm --no-deps worker python -m unittest discover -s tests -t .
-python scripts/benchmark.py --label "1 worker"
+```
+api/        FastAPI app, Celery tasks, FFmpeg wrappers, tests
+web/        upload and player page, live video list
+scripts/    benchmark script
+docs/       architecture, failure test, full project guide
 ```
 
-More detail: [docs/architecture.md](docs/architecture.md), [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).
+## Run it
 
-Note: the public storage policy is for local demo use only.
+```powershell
+docker compose up -d --build
+```
+
+Then open http://localhost:8080 to upload and play a video. Needs a `.env` file; see [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).
+
+More detail: [architecture](docs/architecture.md), [project guide](docs/PROJECT_GUIDE.md).
+
+The public storage policy is for local demo use only.
