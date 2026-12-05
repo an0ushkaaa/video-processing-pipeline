@@ -1,4 +1,4 @@
-# StreamForge
+# Video processing pipeline 
 
 A video transcoding pipeline. Upload an MP4, and background workers convert it into several qualities (240p to 1080p) and stream it back with adaptive playback, like a small YouTube.
 
