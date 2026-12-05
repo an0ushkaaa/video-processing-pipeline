@@ -25,6 +25,15 @@ class Settings(BaseSettings):
     # Largest source file /complete will accept (default 2 GiB).
     max_upload_bytes: int = 2 * 1024**3
 
+    # Transcoding
+    ffprobe_timeout_seconds: int = 30
+    ffmpeg_timeout_seconds: int = 1800
+    ffmpeg_threads: int = 2
+    max_rendition_height: int = 480
+
+    # Origin of the web page (for CORS on the API and on the bucket). Demo only.
+    cors_allowed_origin: str = "http://localhost:8080"
+
     # Celery. Both default to REDIS_URL.
     celery_broker_url: str | None = None
     celery_result_backend: str | None = None

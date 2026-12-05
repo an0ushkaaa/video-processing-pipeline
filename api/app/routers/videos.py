@@ -16,6 +16,13 @@ from app.schemas import VideoCreate, VideoCreated, VideoList, VideoOut
 
 logger = logging.getLogger("streamforge.videos")
 
+
+def _out(video: Video) -> VideoOut:
+    out = VideoOut.model_validate(video)
+    if video.status == Status.READY:
+        out.manifest_url = s3.public_url(s3.master_key(video.id))
+    return out
+
 router = APIRouter(prefix="/videos", tags=["videos"])
 
 
@@ -46,7 +53,7 @@ def get_video(video_id: uuid.UUID, db: Session = Depends(get_db)):
     video = db.get(Video, video_id)
     if video is None:
         raise HTTPException(status_code=404, detail="Video not found")
-    return video
+    return _out(video)
 
 
 @router.get("", response_model=VideoList)
@@ -57,7 +64,7 @@ def list_videos(
 ):
     total = db.scalar(select(func.count()).select_from(Video)) or 0
     rows = db.scalars(select(Video).order_by(Video.created_at.desc()).limit(limit).offset(offset)).all()
-    return VideoList(items=rows, limit=limit, offset=offset, total=total)
+    return VideoList(items=[_out(v) for v in rows], limit=limit, offset=offset, total=total)
 
 
 @router.post("/{video_id}/complete", response_model=VideoOut)
@@ -104,4 +111,4 @@ def complete_upload(video_id: uuid.UUID, db: Session = Depends(get_db)):
         logger.info("upload confirmed (%s bytes), job enqueued", size)
 
     db.refresh(video)
-    return video
+    return _out(video)

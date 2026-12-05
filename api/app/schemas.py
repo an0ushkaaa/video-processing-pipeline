@@ -25,6 +25,7 @@ class VideoOut(BaseModel):
     width: int | None
     height: int | None
     error: str | None
+    manifest_url: str | None = None
     created_at: datetime
     updated_at: datetime
 

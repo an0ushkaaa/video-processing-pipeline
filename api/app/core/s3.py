@@ -54,3 +54,40 @@ def head_source(video_id) -> dict | None:
         if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
             return None
         raise
+
+
+def master_key(video_id) -> str:
+    return f"videos/{video_id}/master.m3u8"
+
+
+def rendition_prefix(video_id, height: int) -> str:
+    return f"videos/{video_id}/{height}p"
+
+
+def content_type_for(name: str) -> str:
+    if name.endswith(".m3u8"):
+        return "application/vnd.apple.mpegurl"
+    if name.endswith(".ts"):
+        return "video/mp2t"
+    return "application/octet-stream"
+
+
+def download_source(video_id, dest) -> None:
+    internal_client().download_file(get_settings().s3_bucket, source_key(video_id), str(dest))
+
+
+def upload_file(path, key: str) -> None:
+    internal_client().upload_file(
+        str(path), get_settings().s3_bucket, key, ExtraArgs={"ContentType": content_type_for(key)}
+    )
+
+
+def upload_text(key: str, text: str) -> None:
+    internal_client().put_object(
+        Bucket=get_settings().s3_bucket, Key=key, Body=text.encode(), ContentType=content_type_for(key)
+    )
+
+
+def public_url(key: str) -> str:
+    s = get_settings()
+    return f"{s.s3_public_endpoint_url.rstrip('/')}/{s.s3_bucket}/{key}"
