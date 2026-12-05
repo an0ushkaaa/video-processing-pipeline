@@ -13,6 +13,17 @@ class VideoCreate(BaseModel):
     title: Title
 
 
+class RenditionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    height: int
+    video_bitrate: int
+    status: Status
+    attempts: int
+    encode_seconds: float | None
+    error: str | None
+
+
 class VideoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -26,6 +37,7 @@ class VideoOut(BaseModel):
     height: int | None
     error: str | None
     manifest_url: str | None = None
+    renditions: list[RenditionOut] = []
     created_at: datetime
     updated_at: datetime
 

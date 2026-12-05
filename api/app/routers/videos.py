@@ -3,7 +3,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core import s3
 from app.core.celery_app import enqueue_process_video
@@ -20,6 +20,7 @@ logger = logging.getLogger("streamforge.videos")
 
 def _out(video: Video) -> VideoOut:
     out = VideoOut.model_validate(video)
+    out.renditions.sort(key=lambda r: -r.height)
     if video.status == Status.READY:
         out.manifest_url = s3.public_url(s3.master_key(video.id))
     return out
@@ -66,7 +67,7 @@ def list_videos(
 ):
     fail_stuck_videos(db, get_settings().processing_timeout_seconds)
     total = db.scalar(select(func.count()).select_from(Video)) or 0
-    rows = db.scalars(select(Video).order_by(Video.created_at.desc()).limit(limit).offset(offset)).all()
+    rows = db.scalars(select(Video).options(selectinload(Video.renditions)).order_by(Video.created_at.desc()).limit(limit).offset(offset)).all()
     return VideoList(items=[_out(v) for v in rows], limit=limit, offset=offset, total=total)
 
 

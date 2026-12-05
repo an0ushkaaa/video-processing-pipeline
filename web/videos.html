@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StreamForge - videos</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+    .badge { display: inline-block; padding: .1rem .5rem; border-radius: 1rem; font-size: .8rem; font-weight: 600; color: #fff; }
+    .CREATED { background: #777; } .UPLOADED { background: #4a7bd0; } .PROCESSING { background: #d08a1e; }
+    .READY { background: #1b7f3b; } .FAILED { background: #b00020; }
+    .rend { display: inline-block; margin: 0 .25rem .25rem 0; padding: .1rem .4rem; border-radius: .3rem; font-size: .8rem; color: #fff; }
+    .err { color: #b00020; font-size: .85rem; white-space: pre-wrap; word-break: break-word; }
+    #note { color: #666; font-size: .85rem; margin: .5rem 0; }
+    a { color: #1a56b8; }
+  </style>
+</head>
+<body>
+  <h1>Videos</h1>
+  <p><a href="index.html">Upload a video</a></p>
+  <div id="note">Loading...</div>
+  <table>
+    <thead><tr><th>Title</th><th>Status</th><th>Renditions</th><th>Created</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    // Demo setting: where the API is reachable from your browser.
+    const API = "http://localhost:8000";
+    const POLL_MS = 2000;
+    const rows = document.getElementById("rows"), note = document.getElementById("note");
+
+    function badge(status) {
+      const s = document.createElement("span");
+      s.className = "badge " + status;
+      s.textContent = status;
+      return s;
+    }
+
+    function renditionCell(v) {
+      const td = document.createElement("td");
+      if (!v.renditions.length) { td.textContent = "-"; return td; }
+      for (const r of v.renditions) {
+        const s = document.createElement("span");
+        s.className = "rend " + r.status;
+        let text = r.height + "p " + r.status;
+        if (r.encode_seconds != null) text += " (" + r.encode_seconds.toFixed(1) + "s)";
+        if (r.attempts > 1) text += " attempt " + r.attempts;
+        s.textContent = text;
+        td.appendChild(s);
+      }
+      return td;
+    }
+
+    function row(v) {
+      const tr = document.createElement("tr");
+      const title = document.createElement("td");
+      title.textContent = v.title;                 // textContent: titles are user input
+      const status = document.createElement("td");
+      status.appendChild(badge(v.status));
+      if (v.manifest_url) {
+        status.appendChild(document.createTextNode(" "));
+        const a = document.createElement("a");
+        a.href = v.manifest_url; a.textContent = "manifest";
+        status.appendChild(a);
+      }
+      if (v.error) {
+        const e = document.createElement("div");
+        e.className = "err"; e.textContent = v.error;
+        status.appendChild(e);
+      }
+      const created = document.createElement("td");
+      created.textContent = new Date(v.created_at).toLocaleString();
+      tr.append(title, status, renditionCell(v), created);
+      return tr;
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch(API + "/videos?limit=50");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const body = await res.json();
+        rows.replaceChildren(...body.items.map(row));
+        note.textContent = body.total + " video(s). Updated " + new Date().toLocaleTimeString() + ", refreshing every " + POLL_MS / 1000 + "s.";
+      } catch (err) {
+        note.textContent = "Could not load videos: " + err.message;
+      }
+    }
+    refresh();
+    setInterval(refresh, POLL_MS);
+  </script>
+</body>
+</html>
