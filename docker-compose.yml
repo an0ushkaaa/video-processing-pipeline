@@ -1,0 +1,92 @@
+name: streamforge
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - streamforge
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.6.9-alpine
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6380}:6379"
+    volumes:
+      - redisdata:/data
+    networks:
+      - streamforge
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # S3-compatible object storage (SeaweedFS; MinIO no longer publishes images).
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.56
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -master.volumeSizeLimitMB=1024
+    environment:
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY}
+    ports:
+      - "127.0.0.1:8333:8333"   # S3 API
+      - "127.0.0.1:8888:8888"   # filer web UI (browse buckets/files)
+      - "127.0.0.1:9333:9333"   # master web UI (cluster status)
+    volumes:
+      - seaweeddata:/data
+    networks:
+      - streamforge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9333/cluster/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    restart: unless-stopped
+
+  # One-shot job: creates the bucket, then exits.
+  s3-init:
+    image: chrislusf/seaweedfs:4.56
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        out=$$(echo "s3.bucket.create -name $${S3_BUCKET}" | weed shell -master=seaweedfs:9333 2>&1)
+        echo "$$out"
+        case "$$out" in
+          *"already exists"*) echo "bucket already exists, nothing to do" ;;
+          *error*) exit 1 ;;
+        esac
+    environment:
+      S3_BUCKET: ${S3_BUCKET}
+    networks:
+      - streamforge
+    restart: "no"
+
+networks:
+  streamforge:
+
+volumes:
+  pgdata:
+  redisdata:
+  seaweeddata:
