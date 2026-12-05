@@ -22,6 +22,12 @@ class Settings(BaseSettings):
 
     presign_expires_seconds: int = 900
     upload_content_type: str = "video/mp4"
+    # Largest source file /complete will accept (default 2 GiB).
+    max_upload_bytes: int = 2 * 1024**3
+
+    # Celery. Both default to REDIS_URL.
+    celery_broker_url: str | None = None
+    celery_result_backend: str | None = None
 
 
 @lru_cache

@@ -42,3 +42,15 @@ def presign_upload(video_id) -> str:
         ExpiresIn=s.presign_expires_seconds,
         HttpMethod="PUT",
     )
+
+
+def head_source(video_id) -> dict | None:
+    """Return the object's metadata, or None if it does not exist."""
+    from botocore.exceptions import ClientError
+
+    try:
+        return internal_client().head_object(Bucket=get_settings().s3_bucket, Key=source_key(video_id))
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
