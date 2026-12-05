@@ -182,7 +182,6 @@ instead of creating duplicates, and the master can use relative paths (`480p/ind
 ```
 docker-compose.yml        all services; shared env block (x-app-env)
 README.md                 quick start, tests, benchmark
-VERIFY.md                 every unverified/risky item, per phase
 api/
   Dockerfile              API image (non-root user, runs entrypoint.sh)
   Dockerfile.worker       worker image (adds ffmpeg, copies tests/)
@@ -393,8 +392,6 @@ Meaning: more workers helped only 1.4x (not 3x) because the CPU is shared; with 
 | Migrations on API start | One command, nothing to forget | Several API replicas could race |
 
 ## 14. Known limitations (be honest about these in an interview)
-
-Also see `VERIFY.md`, which lists each item with its phase.
 
 - No authentication or user accounts; anyone can upload.
 - No upload size cap at upload time; no content validation until the worker runs ffprobe.
