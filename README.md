@@ -1,3 +1,5 @@
+#Video Processing Pipeline
+
 Video transcoding pipeline: upload, queue, FFmpeg workers, HLS, adaptive playback.
 
 FastAPI, Celery, Redis, PostgreSQL, S3-compatible storage (SeaweedFS locally), FFmpeg, Docker Compose, hls.js.
