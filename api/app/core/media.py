@@ -53,17 +53,6 @@ def probe(path: Path, timeout: int) -> ProbeResult:
     return ProbeResult(width=width, height=height, duration_s=duration)
 
 
-def pick_height(source_height: int, max_height: int) -> int:
-    """480p, or the source height if smaller. Rounded down to even (h264 needs it)."""
-    h = min(source_height, max_height)
-    return max(2, h - (h % 2))
-
-
-def bitrate_for(height: int) -> int:
-    """Simple ladder: about 1.4 Mbit/s at 480p, scaled down linearly for smaller."""
-    return height * 2900
-
-
 def transcode_hls(src: Path, out_dir: Path, height: int, bitrate: int, threads: int, timeout: int) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -91,12 +80,3 @@ def transcode_hls(src: Path, out_dir: Path, height: int, bitrate: int, threads: 
         raise MediaError(f"ffmpeg failed (exit {proc.returncode}): {_tail(proc.stderr, src)}")
     if not (out_dir / "index.m3u8").exists():
         raise MediaError("ffmpeg produced no playlist")
-
-
-def master_playlist(rel_playlist: str, bandwidth: int, width: int, height: int) -> str:
-    return (
-        "#EXTM3U\n"
-        "#EXT-X-VERSION:3\n"
-        f"#EXT-X-STREAM-INF:BANDWIDTH={bandwidth},RESOLUTION={width}x{height}\n"
-        f"{rel_playlist}\n"
-    )

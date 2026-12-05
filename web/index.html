@@ -11,6 +11,8 @@
     #status.READY { color: #1b7f3b; }
     progress { width: 100%; }
     video { width: 100%; margin-top: 1rem; background: #000; }
+    #quality-box { margin-top: .75rem; }
+    #live { margin-top: .4rem; font-variant-numeric: tabular-nums; color: #444; }
     pre { background: #f4f4f4; padding: .5rem; white-space: pre-wrap; word-break: break-word; }
   </style>
 </head>
@@ -24,6 +26,12 @@
   <div id="status"></div>
   <pre id="detail" hidden></pre>
   <video id="player" controls playsinline hidden></video>
+  <div id="quality-box" hidden>
+    <label>Quality
+      <select id="quality"></select>
+    </label>
+    <div id="live">Playing: - | Bandwidth estimate: -</div>
+  </div>
 
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"
           integrity="sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg"
@@ -36,7 +44,8 @@
     const $ = (id) => document.getElementById(id);
     const fileInput = $("file"), goBtn = $("go"), bar = $("bar");
     const statusEl = $("status"), detail = $("detail"), player = $("player");
-    let hls = null;
+    const qualityBox = $("quality-box"), qualitySel = $("quality"), live = $("live");
+    let hls = null, liveTimer = null;
 
     fileInput.addEventListener("change", () => { goBtn.disabled = !fileInput.files.length; });
     goBtn.addEventListener("click", run);
@@ -68,7 +77,7 @@
       if (!file) return;
       goBtn.disabled = true; fileInput.disabled = true;
       detail.hidden = true; player.hidden = true; bar.hidden = false; bar.value = 0;
-      if (hls) { hls.destroy(); hls = null; }
+      stopPlayer(); qualityBox.hidden = true;
       try {
         setStatus("Creating video...");
         const created = await api("/videos", {
@@ -103,6 +112,45 @@
       }
     }
 
+    function stopPlayer() {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      if (hls) { hls.destroy(); hls = null; }
+    }
+
+    function levelLabel(l) { return (l.height || "?") + "p (" + Math.round(l.bitrate / 1000) + " kbit/s)"; }
+
+    function buildQualityMenu() {
+      // hls.levels is sorted lowest bitrate first; show the best quality first.
+      qualitySel.innerHTML = "";
+      qualitySel.add(new Option("Auto", "-1"));
+      hls.levels
+        .map((l, i) => ({ l, i }))
+        .sort((a, b) => b.l.bitrate - a.l.bitrate)
+        .forEach(({ l, i }) => qualitySel.add(new Option(levelLabel(l), String(i))));
+      qualitySel.value = "-1";
+      qualityBox.hidden = false;
+      updateLive();
+    }
+
+    qualitySel.addEventListener("change", () => {
+      if (!hls) return;
+      // nextLevel applies from the next segment, so the picture does not stall or flash.
+      // (currentLevel would flush the buffer and cause a visible glitch.)
+      // -1 hands control back to automatic selection.
+      hls.nextLevel = parseInt(qualitySel.value, 10);
+      updateLive();
+    });
+
+    function updateLive() {
+      if (!hls) return;
+      const cur = hls.levels[hls.currentLevel];
+      const mode = hls.autoLevelEnabled ? "auto" : "manual";
+      const bw = hls.bandwidthEstimate;
+      live.textContent =
+        "Playing: " + (cur ? levelLabel(cur) : "-") + " (" + mode + ")" +
+        " | Bandwidth estimate: " + (bw ? (bw / 1e6).toFixed(2) + " Mbit/s" : "-");
+    }
+
     function play(url) {
       player.hidden = false;
       if (window.Hls && Hls.isSupported()) {
@@ -110,8 +158,11 @@
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (data.fatal) setStatus("Playback error: " + data.details, "error");
         });
+        hls.on(Hls.Events.MANIFEST_PARSED, buildQualityMenu);
+        hls.on(Hls.Events.LEVEL_SWITCHED, updateLive);
         hls.loadSource(url);
         hls.attachMedia(player);
+        liveTimer = setInterval(updateLive, 1000);
       } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
         player.src = url; // Safari plays HLS natively
       } else {

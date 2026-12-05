@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy import select, update
 
 from app.core import media, s3
+from app.core.ladder import build_master_playlist, select_ladder
 from app.core.celery_app import celery_app
 from app.core.config import get_settings
 from app.core.logging import video_context
@@ -66,50 +67,58 @@ def process_video(video_id: str) -> str:
                 )
                 db.commit()
 
-            height = media.pick_height(info.height, settings.max_rendition_height)
-            bitrate = media.bitrate_for(height)
-            prefix = s3.rendition_prefix(vid, height)
-            playlist_key = f"{prefix}/index.m3u8"
+            ladder = select_ladder(info.height, info.width)
+            logger.info("ladder: %s", [r.height for r in ladder])
 
             with SessionLocal() as db:
-                rend = db.scalar(select(Rendition).where(Rendition.video_id == vid, Rendition.height == height))
-                if rend is None:
-                    rend = Rendition(video_id=vid, height=height, video_bitrate=bitrate)
-                    db.add(rend)
-                rend.status = Status.PROCESSING
-                rend.attempts = (rend.attempts or 0) + 1
-                rend.error = None
+                for spec in ladder:
+                    rend = db.scalar(select(Rendition).where(Rendition.video_id == vid, Rendition.height == spec.height))
+                    if rend is None:
+                        db.add(Rendition(video_id=vid, height=spec.height, video_bitrate=spec.video_bitrate))
+                    else:
+                        rend.video_bitrate = spec.video_bitrate
+                        rend.status = Status.CREATED
+                        rend.error = None
                 db.commit()
 
-            started = time.monotonic()
-            out_dir = work / f"{height}p"
-            media.transcode_hls(
-                src, out_dir, height, bitrate, settings.ffmpeg_threads, settings.ffmpeg_timeout_seconds
-            )
-            encode_seconds = time.monotonic() - started
-            logger.info("transcoded %sp in %.1fs", height, encode_seconds)
+            # One rendition at a time: a single ffmpeg already uses the CPU threads.
+            for spec in ladder:
+                with SessionLocal() as db:
+                    rend = db.scalar(select(Rendition).where(Rendition.video_id == vid, Rendition.height == spec.height))
+                    rend.status = Status.PROCESSING
+                    rend.attempts = (rend.attempts or 0) + 1
+                    db.commit()
 
-            files = sorted(out_dir.iterdir())
-            for f in files:
-                s3.upload_file(f, f"{prefix}/{f.name}")
-            logger.info("uploaded %d files", len(files))
+                prefix = s3.rendition_prefix(vid, spec.height)
+                out_dir = work / f"{spec.height}p"
+                started = time.monotonic()
+                media.transcode_hls(
+                    src, out_dir, spec.height, spec.video_bitrate, settings.ffmpeg_threads, settings.ffmpeg_timeout_seconds
+                )
+                encode_seconds = time.monotonic() - started
+                logger.info("transcoded %sp in %.1fs", spec.height, encode_seconds)
 
-            width = int(round(info.width * height / info.height))
-            width -= width % 2
-            s3.upload_text(
-                s3.master_key(vid),
-                media.master_playlist(f"{height}p/index.m3u8", bitrate + 128_000, width, height),
-            )
+                files = sorted(out_dir.iterdir())
+                for f in files:
+                    s3.upload_file(f, f"{prefix}/{f.name}")
+                logger.info("uploaded %sp (%d files)", spec.height, len(files))
+                shutil.rmtree(out_dir, ignore_errors=True)  # free disk before the next rendition
+
+                with SessionLocal() as db:
+                    db.execute(
+                        update(Rendition)
+                        .where(Rendition.video_id == vid, Rendition.height == spec.height)
+                        .values(status=Status.READY, playlist_key=f"{prefix}/index.m3u8", encode_seconds=encode_seconds)
+                    )
+                    db.commit()
+
+            # The master playlist goes last: players never see it before every rendition exists.
+            s3.upload_text(s3.master_key(vid), build_master_playlist(ladder))
 
             with SessionLocal() as db:
-                db.execute(
-                    update(Rendition)
-                    .where(Rendition.video_id == vid, Rendition.height == height)
-                    .values(status=Status.READY, playlist_key=playlist_key, encode_seconds=encode_seconds)
-                )
                 db.execute(update(Video).where(Video.id == vid).values(status=Status.READY, error=None))
                 db.commit()
-            logger.info("video READY")
+            logger.info("video READY with %d renditions", len(ladder))
         except media.MediaError as e:
             _fail(vid, str(e))
         except Exception as e:
