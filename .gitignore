@@ -30,3 +30,7 @@ Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+
+# Benchmark output
+.benchmark-samples/
+benchmark-results.jsonl

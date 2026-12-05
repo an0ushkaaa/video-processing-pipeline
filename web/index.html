@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StreamForge</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+    #status { margin: 1rem 0; font-weight: 600; }
+    #status.FAILED, #status.error { color: #b00020; }
+    #status.READY { color: #1b7f3b; }
+    progress { width: 100%; }
+    video { width: 100%; margin-top: 1rem; background: #000; }
+    #quality-box { margin-top: .75rem; }
+    #live { margin-top: .4rem; font-variant-numeric: tabular-nums; color: #444; }
+    pre { background: #f4f4f4; padding: .5rem; white-space: pre-wrap; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <h1>StreamForge</h1>
+  <p>Pick an MP4, upload it, and watch it get transcoded to HLS. <a href="videos.html">All videos</a></p>
+
+  <input type="file" id="file" accept="video/mp4,.mp4">
+  <button id="go" disabled>Upload</button>
+  <progress id="bar" value="0" max="100" hidden></progress>
+  <div id="status"></div>
+  <pre id="detail" hidden></pre>
+  <video id="player" controls playsinline hidden></video>
+  <div id="quality-box" hidden>
+    <label>Quality
+      <select id="quality"></select>
+    </label>
+    <div id="live">Playing: - | Bandwidth estimate: -</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.4/dist/hls.min.js"
+          integrity="sha384-p9vgU/7IYJWd3I4STrtqxqR/2cAQlhIX7D/HrTnIMEjjcUox165b7se7sxmm3zDg"
+          crossorigin="anonymous"></script>
+  <script>
+    // Demo setting: where the API is reachable from your browser.
+    const API = "http://localhost:8000";
+    const POLL_MS = 2000;
+
+    const $ = (id) => document.getElementById(id);
+    const fileInput = $("file"), goBtn = $("go"), bar = $("bar");
+    const statusEl = $("status"), detail = $("detail"), player = $("player");
+    const qualityBox = $("quality-box"), qualitySel = $("quality"), live = $("live");
+    let hls = null, liveTimer = null;
+
+    fileInput.addEventListener("change", () => { goBtn.disabled = !fileInput.files.length; });
+    goBtn.addEventListener("click", run);
+
+    function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ""; }
+
+    async function api(path, options) {
+      const res = await fetch(API + path, options);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ? body.error.message : "HTTP " + res.status);
+      return body;
+    }
+
+    function putFile(url, file, contentType) {
+      // XMLHttpRequest, because fetch cannot report upload progress.
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("PUT", url);
+        xhr.setRequestHeader("Content-Type", contentType);
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
+        xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error("Upload rejected (HTTP " + xhr.status + ")")));
+        xhr.onerror = () => reject(new Error("Upload failed (network or CORS error)"));
+        xhr.send(file);
+      });
+    }
+
+    async function run() {
+      const file = fileInput.files[0];
+      if (!file) return;
+      goBtn.disabled = true; fileInput.disabled = true;
+      detail.hidden = true; player.hidden = true; bar.hidden = false; bar.value = 0;
+      stopPlayer(); qualityBox.hidden = true;
+      try {
+        setStatus("Creating video...");
+        const created = await api("/videos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: file.name.slice(0, 255) }),
+        });
+        setStatus("Uploading...");
+        // Always the type the URL was signed for, whatever the browser guessed.
+        await putFile(created.upload_url, file, created.upload_headers["Content-Type"]);
+        setStatus("Confirming upload...");
+        await api("/videos/" + created.video_id + "/complete", { method: "POST" });
+        await poll(created.video_id);
+      } catch (err) {
+        setStatus("Error: " + err.message, "error");
+      } finally {
+        goBtn.disabled = false; fileInput.disabled = false; bar.hidden = true;
+      }
+    }
+
+    async function poll(id) {
+      for (;;) {
+        const v = await api("/videos/" + id);
+        setStatus("Status: " + v.status, v.status);
+        if (v.status === "READY") return play(v.manifest_url);
+        if (v.status === "FAILED") {
+          detail.textContent = v.error || "Unknown error";
+          detail.hidden = false;
+          return;
+        }
+        await new Promise((r) => setTimeout(r, POLL_MS));
+      }
+    }
+
+    function stopPlayer() {
+      if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+      if (hls) { hls.destroy(); hls = null; }
+    }
+
+    function levelLabel(l) { return (l.height || "?") + "p (" + Math.round(l.bitrate / 1000) + " kbit/s)"; }
+
+    function buildQualityMenu() {
+      // hls.levels is sorted lowest bitrate first; show the best quality first.
+      qualitySel.innerHTML = "";
+      qualitySel.add(new Option("Auto", "-1"));
+      hls.levels
+        .map((l, i) => ({ l, i }))
+        .sort((a, b) => b.l.bitrate - a.l.bitrate)
+        .forEach(({ l, i }) => qualitySel.add(new Option(levelLabel(l), String(i))));
+      qualitySel.value = "-1";
+      qualityBox.hidden = false;
+      updateLive();
+    }
+
+    qualitySel.addEventListener("change", () => {
+      if (!hls) return;
+      // nextLevel applies from the next segment, so the picture does not stall or flash.
+      // (currentLevel would flush the buffer and cause a visible glitch.)
+      // -1 hands control back to automatic selection.
+      hls.nextLevel = parseInt(qualitySel.value, 10);
+      updateLive();
+    });
+
+    function updateLive() {
+      if (!hls) return;
+      const cur = hls.levels[hls.currentLevel];
+      const mode = hls.autoLevelEnabled ? "auto" : "manual";
+      const bw = hls.bandwidthEstimate;
+      live.textContent =
+        "Playing: " + (cur ? levelLabel(cur) : "-") + " (" + mode + ")" +
+        " | Bandwidth estimate: " + (bw ? (bw / 1e6).toFixed(2) + " Mbit/s" : "-");
+    }
+
+    function play(url) {
+      player.hidden = false;
+      if (window.Hls && Hls.isSupported()) {
+        hls = new Hls();
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (data.fatal) setStatus("Playback error: " + data.details, "error");
+        });
+        hls.on(Hls.Events.MANIFEST_PARSED, buildQualityMenu);
+        hls.on(Hls.Events.LEVEL_SWITCHED, updateLive);
+        hls.loadSource(url);
+        hls.attachMedia(player);
+        liveTimer = setInterval(updateLive, 1000);
+      } else if (player.canPlayType("application/vnd.apple.mpegurl")) {
+        player.src = url; // Safari plays HLS natively
+      } else {
+        setStatus("This browser cannot play HLS", "error");
+      }
+    }
+  </script>
+</body>
+</html>

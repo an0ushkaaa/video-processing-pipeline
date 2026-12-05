@@ -1,0 +1,24 @@
+FROM python:3.13-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# ffmpeg is used by later phases; installed now so the image is ready.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+RUN useradd --create-home --uid 1000 appuser
+
+COPY app ./app
+COPY tests ./tests
+RUN chown -R appuser:appuser /app
+
+USER appuser
+
+CMD ["celery", "-A", "app.core.celery_app", "worker", "--loglevel=INFO", "-n", "worker@%h"]
