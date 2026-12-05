@@ -1,4 +1,4 @@
-#Video Processing Pipeline
+## Video Processing Pipeline
 
 Video transcoding pipeline: upload, queue, FFmpeg workers, HLS, adaptive playback.
 
