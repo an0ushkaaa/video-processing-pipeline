@@ -43,7 +43,7 @@ flowchart LR
 api/        FastAPI app, Celery tasks, FFmpeg wrappers, tests
 web/        upload and player page, live video list
 scripts/    benchmark script
-docs/       architecture, failure test, full project guide
+docs/       architecture and failure test
 ```
 
 ## Run it
@@ -54,6 +54,6 @@ docker compose up -d --build
 
 Then open http://localhost:8080 to upload and play a video. Needs a `.env` file; see [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).
 
-More detail: [architecture](docs/architecture.md), [project guide](docs/PROJECT_GUIDE.md).
+More detail: [architecture](docs/architecture.md).
 
 The public storage policy is for local demo use only.
