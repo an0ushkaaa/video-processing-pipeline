@@ -48,7 +48,7 @@ def probe(path: Path, timeout: int) -> ProbeResult:
         duration = float(data["format"]["duration"])
     except (KeyError, IndexError, ValueError, TypeError):
         raise MediaError("Not a valid video file (no video stream or duration found)")
-    if width <= 0 or height <= 0 or duration <= 0:
+    if width < 2 or height < 2 or duration <= 0:
         raise MediaError("Not a valid video file (bad dimensions or duration)")
     return ProbeResult(width=width, height=height, duration_s=duration)
 

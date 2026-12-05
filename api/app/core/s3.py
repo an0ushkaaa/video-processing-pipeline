@@ -91,3 +91,15 @@ def upload_text(key: str, text: str) -> None:
 def public_url(key: str) -> str:
     s = get_settings()
     return f"{s.s3_public_endpoint_url.rstrip('/')}/{s.s3_bucket}/{key}"
+
+
+def object_exists(key: str) -> bool:
+    from botocore.exceptions import ClientError
+
+    try:
+        internal_client().head_object(Bucket=get_settings().s3_bucket, Key=key)
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return False
+        raise

@@ -10,6 +10,7 @@ from app.core.celery_app import enqueue_process_video
 from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.core.logging import video_context
+from app.core.stuck import fail_stuck_videos
 from app.db.session import get_db
 from app.models import Status, Video
 from app.schemas import VideoCreate, VideoCreated, VideoList, VideoOut
@@ -50,6 +51,7 @@ def create_video(body: VideoCreate, db: Session = Depends(get_db)):
 
 @router.get("/{video_id}", response_model=VideoOut)
 def get_video(video_id: uuid.UUID, db: Session = Depends(get_db)):
+    fail_stuck_videos(db, get_settings().processing_timeout_seconds, video_id)
     video = db.get(Video, video_id)
     if video is None:
         raise HTTPException(status_code=404, detail="Video not found")
@@ -62,6 +64,7 @@ def list_videos(
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
 ):
+    fail_stuck_videos(db, get_settings().processing_timeout_seconds)
     total = db.scalar(select(func.count()).select_from(Video)) or 0
     rows = db.scalars(select(Video).order_by(Video.created_at.desc()).limit(limit).offset(offset)).all()
     return VideoList(items=[_out(v) for v in rows], limit=limit, offset=offset, total=total)

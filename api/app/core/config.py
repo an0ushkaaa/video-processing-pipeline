@@ -31,6 +31,14 @@ class Settings(BaseSettings):
     ffmpeg_threads: int = 2
     max_rendition_height: int = 480
 
+    # Reliability. Keep: visibility_timeout > longest encode (ffmpeg_timeout_seconds), and
+    # processing_timeout > visibility_timeout + ffmpeg_timeout so redelivery can rescue a job
+    # before the stuck-job guard gives up on it.
+    visibility_timeout_seconds: int = 3600
+    processing_timeout_seconds: int = 7200
+    task_max_retries: int = 3
+    task_retry_backoff_seconds: int = 5
+
     # Origin of the web page (for CORS on the API and on the bucket). Demo only.
     cors_allowed_origin: str = "http://localhost:8080"
 

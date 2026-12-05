@@ -1,3 +1,5 @@
+import logging
+
 from celery import Celery
 from celery.signals import setup_logging as celery_setup_logging
 
@@ -5,6 +7,13 @@ from app.core.config import get_settings
 from app.core.logging import setup_logging
 
 _s = get_settings()
+
+if _s.visibility_timeout_seconds <= _s.ffmpeg_timeout_seconds:
+    logging.getLogger("streamforge.celery").warning(
+        "VISIBILITY_TIMEOUT_SECONDS (%s) should be larger than FFMPEG_TIMEOUT_SECONDS (%s): "
+        "otherwise a healthy long encode can be delivered to a second worker",
+        _s.visibility_timeout_seconds, _s.ffmpeg_timeout_seconds,
+    )
 
 celery_app = Celery(
     "streamforge",
@@ -21,12 +30,20 @@ celery_app.conf.update(
     # Ack after the task finishes, and fetch one task at a time: long encodes
     # must not be hoarded by one worker, and a crashed worker's job is redelivered.
     task_acks_late=True,
+    # If the child process dies (e.g. OOM kill) the message is requeued instead of dropped.
+    # A whole-container kill is covered by visibility_timeout instead (see docs/failure-test.md).
+    task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
     worker_hijack_root_logger=False,
     # Fail fast when Redis is down instead of retrying for minutes inside a web request.
     broker_connection_timeout=3,
-    broker_transport_options={"socket_connect_timeout": 3, "socket_timeout": 5},
+    # Redis only redelivers an un-acked job after this many seconds, so it must exceed the longest encode.
+    broker_transport_options={
+        "socket_connect_timeout": 3,
+        "socket_timeout": 5,
+        "visibility_timeout": _s.visibility_timeout_seconds,
+    },
     # The Redis result backend subscribes on send and retries 20x by default.
     result_backend_transport_options={
         "retry_policy": {"max_retries": 1, "interval_start": 0, "interval_step": 0.5, "interval_max": 1},
