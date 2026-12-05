@@ -134,10 +134,10 @@
 
     qualitySel.addEventListener("change", () => {
       if (!hls) return;
-      // nextLevel applies from the next segment, so the picture does not stall or flash.
-      // (currentLevel would flush the buffer and cause a visible glitch.)
+      // currentLevel = N locks that level (automatic selection off) and switches right away.
       // -1 hands control back to automatic selection.
-      hls.nextLevel = parseInt(qualitySel.value, 10);
+      // (nextLevel does NOT turn auto off, so the bandwidth logic overrode manual choices.)
+      hls.currentLevel = parseInt(qualitySel.value, 10);
       updateLive();
     });
 
