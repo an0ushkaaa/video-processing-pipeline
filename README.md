@@ -52,7 +52,7 @@ docs/       architecture and failure test
 docker compose up -d --build
 ```
 
-Then open http://localhost:8080 to upload and play a video. Needs a `.env` file; see [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md).
+Then open http://localhost:8080 to upload and play a video. Needs a local `.env` file with the database and storage credentials.
 
 More detail: [architecture](docs/architecture.md).
 
